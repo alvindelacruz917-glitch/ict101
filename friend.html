@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ICT 101 - Find Users</title>
+  <!-- Firebase SDK -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+  <!-- Font Awesome for icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    /* ===== Reset & Base ===== */
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: "Poppins", sans-serif;
+      background: linear-gradient(135deg, #0a0f1c, #1a2235);
+      color: #fff;
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+
+    /* Background Effects */
+    .background-effects {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: -1;
+      overflow: hidden;
+    }
+
+    .glow-orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(60px);
+      opacity: 0.2;
+    }
+
+    .glow-orb-1 {
+      width: 300px;
+      height: 300px;
+      background: #00f2ff;
+      top: 10%;
+      left: 10%;
+      animation: float 15s infinite ease-in-out;
+    }
+
+    .glow-orb-2 {
+      width: 200px;
+      height: 200px;
+      background: #a777e3;
+      top: 60%;
+      left: 80%;
+      animation: float 12s infinite ease-in-out reverse;
+    }
+
+    .glow-orb-3 {
+      width: 250px;
+      height: 250px;
+      background: #6e8efb;
+      top: 80%;
+      left: 20%;
+      animation: float 18s infinite ease-in-out;
+    }
+
+    @keyframes float {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(30px, -30px) scale(1.05); }
+    }
+
+    /* ===== Navbar ===== */
+    .navbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(10, 15, 28, 0.9);
+      padding: 12px 20px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+    }
+
+    .nav-left {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+    }
+
+    .logo {
+      font-weight: 600;
+      font-size: 20px;
+      color: #00f2ff;
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .back-btn {
+      background: rgba(255, 255, 255, 0.1);
+      border: none;
+      color: #fff;
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: 0.3s;
+    }
+
+    .back-btn:hover {
+      background: rgba(0, 242, 255, 0.2);
+    }
+
+    .nav-center {
+      display: flex;
+      gap: 15px;
+    }
+
+    .nav-center .nav-link {
+      position: relative;
+      font-size: 15px;
+      font-weight: 500;
+      color: #bbb;
+      text-decoration: none;
+      padding: 6px 12px;
+      border-radius: 6px;
+      transition: 0.3s;
+    }
+
+    .nav-center .nav-link:hover {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .nav-center .nav-link.active {
+      color: #00f2ff;
+      background: rgba(0, 242, 255, 0.15);
+    }
+
+    /* Profile Dropdown */
+    .profile-menu {
+      position: relative;
+    }
+
+    .profile-trigger {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      padding: 6px 10px;
+      border-radius: 6px;
+      transition: 0.3s;
+    }
+
+    .profile-trigger:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .dropdown {
+      position: absolute;
+      right: 0;
+      top: 120%;
+      background: rgba(10, 15, 28, 0.95);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      display: none;
+      flex-direction: column;
+      min-width: 160px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      z-index: 100;
+    }
+
+    .dropdown a {
+      padding: 10px 14px;
+      text-decoration: none;
+      color: #ddd;
+      font-size: 14px;
+      transition: 0.3s;
+    }
+
+    .dropdown a:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: #00f2ff;
+    }
+
+    .profile-menu.active .dropdown {
+      display: flex;
+    }
+
+    /* ===== Main Content ===== */
+    .container {
+      max-width: 800px;
+      margin: 30px auto;
+      padding: 0 20px;
+    }
+
+    .search-section {
+      background: rgba(255, 255, 255, 0.03);
+      padding: 20px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      margin-bottom: 20px;
+    }
+
+    .search-section h2 {
+      font-size: 22px;
+      color: #00f2ff;
+      margin-bottom: 15px;
+    }
+
+    .search-container {
+      position: relative;
+    }
+
+    .search-input {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      padding: 12px 15px 12px 45px;
+      border-radius: 25px;
+      color: #fff;
+      outline: none;
+      font-size: 16px;
+    }
+
+    .search-input:focus {
+      border-color: #00f2ff;
+      box-shadow: 0 0 8px rgba(0, 242, 255, 0.4);
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 15px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: #aaa;
+    }
+
+    .search-hint {
+      font-size: 14px;
+      color: #888;
+      margin-top: 10px;
+      text-align: center;
+    }
+
+    /* Search Results */
+    .search-results {
+      margin-top: 20px;
+    }
+
+    .result-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 15px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      margin-bottom: 10px;
+      transition: 0.3s;
+    }
+
+    .result-item:hover {
+      border-color: #00f2ff;
+      background: rgba(0, 242, 255, 0.05);
+    }
+
+    .user-info {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+    }
+
+    .user-avatar {
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      background: #00f2ff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #0a0f1c;
+      font-weight: bold;
+      font-size: 20px;
+    }
+
+    .user-details {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .username {
+      font-weight: 600;
+      color: #00f2ff;
+    }
+
+    .user-email {
+      font-size: 14px;
+      color: #aaa;
+    }
+
+    .user-actions {
+      display: flex;
+      gap: 10px;
+    }
+
+    .action-btn {
+      padding: 8px 15px;
+      border: none;
+      border-radius: 20px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: 0.3s;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .add-btn {
+      background: #00f2ff;
+      color: #0a0f1c;
+    }
+
+    .add-btn:hover {
+      background: #00c8d4;
+    }
+
+    .message-btn {
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+    }
+
+    .message-btn:hover {
+      background: rgba(255, 255, 255, 0.2);
+    }
+
+    .pending-btn {
+      background: rgba(255, 255, 255, 0.05);
+      color: #888;
+      cursor: not-allowed;
+    }
+
+    .friend-btn {
+      background: #00ff9d;
+      color: #0a0f1c;
+    }
+
+    .friend-btn:hover {
+      background: #00d983;
+    }
+
+    .no-results {
+      text-align: center;
+      padding: 30px;
+      color: #888;
+    }
+
+    .no-results i {
+      font-size: 50px;
+      margin-bottom: 15px;
+      display: block;
+      color: rgba(255, 255, 255, 0.1);
+    }
+
+    /* ===== Responsive ===== */
+    @media (max-width: 600px) {
+      .result-item {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 15px;
+      }
+      
+      .user-actions {
+        width: 100%;
+        justify-content: space-between;
+      }
+      
+      .action-btn {
+        flex: 1;
+        justify-content: center;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Background Effects -->
+  <div class="background-effects">
+    <div class="glow-orb glow-orb-1"></div>
+    <div class="glow-orb glow-orb-2"></div>
+    <div class="glow-orb glow-orb-3"></div>
+  </div>
+
+  <!-- Navbar -->
+  <nav class="navbar">
+    <div class="nav-left">
+      <button class="back-btn" id="backButton">
+        <i class="fas fa-arrow-left"></i>
+      </button>
+      <a href="home.html" class="logo">
+        <span>⚡ ICT 101</span>
+      </a>
+    </div>
+    <div class="nav-center">
+      <a href="home.html" class="nav-link">🏠 Home</a>
+      <a href="chat.html" class="nav-link">💬 Chat</a>
+      <a href="#" class="nav-link">🔔 Notifications</a>
+    </div>
+    <div class="nav-right">
+      <div class="profile-menu">
+        <div class="profile-trigger">
+          <span class="profile-icon">👤</span>
+          <span class="username" id="usernameDisplay">USER</span>
+        </div>
+        <div class="dropdown">
+          <a href="#">View Profile</a>
+          <a href="#" id="switchAccountBtn">Switch Account</a>
+          <a href="#" id="logoutBtn">Logout</a>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Main Content -->
+  <div class="container">
+    <div class="search-section">
+      <h2>Find Users</h2>
+      <div class="search-container">
+        <i class="fas fa-search search-icon"></i>
+        <input type="text" class="search-input" id="searchInput" placeholder="Search by username...">
+      </div>
+      <p class="search-hint">Enter a username to find users and connect with them</p>
+    </div>
+
+    <div class="search-results" id="searchResults">
+      <div class="no-results">
+        <i class="fas fa-search"></i>
+        <p>Search for users by entering a username above</p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="friend.js"></script>
+</body>
+</html>

@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>ICT 101 Messenger</title>
+  <!-- Firebase SDK -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+  <!-- Font Awesome for icons -->
+  <link rel="stylesheet" href="chat.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+ 
+  </style>
+
+</head>
+<body>
+  <div class="container">
+    <!-- Navbar -->
+    <nav class="navbar">
+      <div class="nav-left">
+        <button class="back-btn" id="backButton">
+          <i class="fas fa-arrow-left"></i>
+        </button>
+        <a href="home.html" class="logo">Messenger</a>
+      </div>
+      <div class="nav-right">
+        <div class="profile-icon" id="profileIcon">U</div>
+      </div>
+    </nav>
+    <!-- Chat Views Container -->
+    <div class="chat-views">
+      <!-- Conversations List -->
+      <div class="conversations-view" id="conversationsView">
+        <div class="conversations-header">
+          <h2>Messages</h2>
+          <div class="search-conversations">
+            <i class="fas fa-search"></i>
+            <input type="text" placeholder="Search username..." id="searchUsers">
+            <div class="search-results" id="searchResults"></div>
+          </div>
+        </div>
+        <div class="conversations-list" id="conversationsList">
+          <div class="placeholder" style="padding: 20px; text-align: center;">
+            <div class="loading"></div>
+            <p>Loading conversations...</p>
+          </div>
+        </div>
+      </div>
+      <!-- Chat Area -->
+      <div class="chat-view" id="chatView">
+        <div class="chat-header">
+          <button class="back-to-conversations" id="backToConversations">
+            <i class="fas fa-arrow-left"></i>
+          </button>
+          <div class="chat-recipient-info">
+            <div class="chat-name" id="chatName">User Name</div>
+            <div class="chat-status" id="chatStatus">Online</div>
+          </div>
+        </div>
+        <div class="messages-container" id="messagesContainer">
+          <div class="no-conversation" id="noConversation">
+            <i class="fas fa-comments"></i>
+            <p>Select a conversation to start chatting</p>
+          </div>
+        </div>
+        <div class="message-input-container">
+          <input type="text" class="message-input" placeholder="Type a message..." id="messageInput">
+          <button class="send-btn" id="sendMessageBtn">
+            <i class="fas fa-paper-plane"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <!-- Toast notification -->
+  <div class="toast" id="toast"></div>
+  <!-- Firebase & JS -->
+  <script>
+  
+    // Firebase configuration
+    const firebaseConfig = {
+      apiKey: "AIzaSyAfd6rh0eArYPFrdX3DpQKFHfqpFhuXsy8",
+      authDomain: "ict-101-de297.firebaseapp.com",
+      projectId: "ict-101-de297",
+      storageBucket: "ict-101-de297.appspot.com",
+      messagingSenderId: "302732827933",
+      appId: "1:302732827933:web:20d78d56e47658cd6f15f4",
+      measurementId: "G-33VFVPDCMZ"
+    };
+    // Initialize Firebase
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+    // DOM Elements
+    const backButton = document.getElementById("backButton");
+    const backToConversations = document.getElementById("backToConversations");
+    const searchUsersInput = document.getElementById("searchUsers");
+    const searchResults = document.getElementById("searchResults");
+    const conversationsList = document.getElementById("conversationsList");
+    const messagesContainer = document.getElementById("messagesContainer");
+    const messageInput = document.getElementById("messageInput");
+    const sendMessageBtn = document.getElementById("sendMessageBtn");
+    const conversationsView = document.getElementById("conversationsView");
+    const chatView = document.getElementById("chatView");
+    const chatName = document.getElementById("chatName");
+    const chatStatus = document.getElementById("chatStatus");
+    const profileIcon = document.getElementById("profileIcon");
+    const toast = document.getElementById("toast");
+// Improved auto-scroll helper — paste this after you declare messagesContainer
+function scrollToBottom({ smooth = true } = {}) {
+  if (!messagesContainer) return;
+  const lastMsg = messagesContainer.querySelector('.message:last-child');
+  // If there's a last message element, scroll it into view (most reliable)
+  if (lastMsg) {
+    requestAnimationFrame(() => {
+      try {
+        lastMsg.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'end', inline: 'nearest' });
+      } catch (e) {
+        // fallback
+        messagesContainer.scrollTop = messagesContainer.scrollHeight;
+      }
+    });
+    // extra fallback in case layout changes after images/fonts load
+    setTimeout(() => {
+      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    }, 250);
+    return;
+  }
+  // no message elements — simply set scrollTop
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+}
+    let currentUser = null;
+    let selectedConversation = null;
+    let selectedUser = null;
+    let conversations = [];
+    let unsubscribeMessages = null;
+    let unsubscribeConversations = null;
+    let userCache = {};
+  
+    // Show toast notification
+    function showToast(message, type = "default", duration = 3000) {
+      toast.textContent = message;
+      toast.className = "toast";
+      if (type !== "default") {
+        toast.classList.add(type);
+      }
+      toast.style.display = "block";
+      
+      setTimeout(() => {
+        toast.style.display = "none";
+      }, duration);
+    }
+    // Utility: convert Firestore Timestamp or Date to JS Date
+    function toDateSafe(val) {
+      if (!val) return null;
+      if (val instanceof Date) return val;
+      if (typeof val.toDate === 'function') return val.toDate();
+      if (typeof val.seconds === 'number') return new Date(val.seconds * 1000);
+      return null;
+    }
+    // Format time accepts Timestamp/Date
+    function formatTime(value) {
+      const date = toDateSafe(value);
+      if (!date) return "";
+      const now = new Date();
+      const diff = now - date;
+      if (diff < 60000) return "Just now";
+      if (diff < 3600000) return Math.floor(diff / 60000) + "m ago";
+      if (diff < 86400000) return Math.floor(diff / 3600000) + "h ago";
+      if (diff < 604800000) return Math.floor(diff / 86400000) + "d ago";
+      return date.toLocaleDateString();
+    }
+    // Debounce function for search
+    function debounce(func, wait) {
+      let timeout;
+      return function executedFunction(...args) {
+        const later = () => {
+          clearTimeout(timeout);
+          func(...args);
+        };
+        clearTimeout(timeout);
+        timeout = setTimeout(later, wait);
+      };
+    }
+    // Check authentication state
+    auth.onAuthStateChanged(user => {
+      if (user) {
+        currentUser = user;
+        // Load username from users collection
+        db.collection("users").doc(currentUser.uid).get().then(doc => {
+          if (doc.exists && doc.data().username) {
+            const username = doc.data().username;
+            profileIcon.textContent = username.charAt(0).toUpperCase();
+          }
+        });
+        loadConversations();
+        listenForNewConversations();
+      } else {
+        window.location.href = "login.html";
+      }
+    });
+    // Listen for new conversations
+    function listenForNewConversations() {
+      if (!currentUser) return;
+      
+      db.collection("conversations")
+        .where("participants", "array-contains", currentUser.uid)
+        .onSnapshot(snapshot => {
+          snapshot.docChanges().forEach(change => {
+            if (change.type === "added") {
+              const conversation = { id: change.doc.id, ...change.doc.data() };
+              const existingIndex = conversations.findIndex(c => c.id === conversation.id);
+              if (existingIndex === -1) {
+                conversations.unshift(conversation);
+                addConversationToUI(conversation);
+              }
+            }
+            
+            if (change.type === "modified") {
+              const updatedConversation = { id: change.doc.id, ...change.doc.data() };
+              const existingIndex = conversations.findIndex(c => c.id === updatedConversation.id);
+              
+              if (existingIndex !== -1) {
+                conversations[existingIndex] = updatedConversation;
+                updateConversationInUI(updatedConversation);
+              } else {
+                conversations.unshift(updatedConversation);
+                addConversationToUI(updatedConversation);
+              }
+            }
+          });
+        });
+    }
+    // Get participant name from conversation
+    function getParticipantName(conversation) {
+      if (!conversation.participants || !currentUser) return "User";
+      
+      const otherParticipantId = conversation.participants.find(id => id !== currentUser.uid);
+      if (!otherParticipantId) return "User";
+      
+      if (conversation.participantNames && conversation.participantNames[otherParticipantId]) {
+        return conversation.participantNames[otherParticipantId];
+      }
+      
+      return "User";
+    }
+    // Add conversation to UI
+    async function addConversationToUI(conversation) {
+      const otherParticipantId = conversation.participants.find(id => id !== currentUser.uid);
+      if (!otherParticipantId) return;
+      
+      let userData = userCache[otherParticipantId];
+      
+      if (!userData) {
+        try {
+          const userDoc = await db.collection("users").doc(otherParticipantId).get();
+          if (userDoc.exists) {
+            userData = { 
+              id: userDoc.id, 
+              username: userDoc.data().username,
+              name: userDoc.data().username // Use username as display name
+            };
+            userCache[otherParticipantId] = userData;
+          } else {
+            userData = { id: otherParticipantId, name: "User" };
+          }
+        } catch (error) {
+          userData = { id: otherParticipantId, name: "User" };
+        }
+      }
+      
+      const conversationElement = createConversationElement(conversation, userData);
+      conversationsList.insertBefore(conversationElement, conversationsList.firstChild);
+    }
+    // Update conversation in UI
+    function updateConversationInUI(conversation) {
+      const displayName = getParticipantName(conversation);
+      const conversationElements = document.querySelectorAll(".conversation-item");
+      
+      conversationElements.forEach(element => {
+        const nameEl = element.querySelector(".conversation-name");
+        if (nameEl && nameEl.textContent === displayName) {
+          const avatarChar = (displayName.charAt(0) || "U").toUpperCase();
+          const timeText = formatTime(conversation.lastUpdated);
+          
+          element.querySelector(".conversation-avatar").textContent = avatarChar;
+          element.querySelector(".conversation-preview").textContent = conversation.lastMessage || "Start a conversation";
+          element.querySelector(".conversation-time").textContent = timeText;
+          
+          const unreadCountEl = element.querySelector(".unread-count");
+          if (conversation.unreadCount > 0) {
+            if (!unreadCountEl) {
+              const metaEl = element.querySelector(".conversation-meta");
+              const newUnreadEl = document.createElement("div");
+              newUnreadEl.className = "unread-count";
+              newUnreadEl.textContent = conversation.unreadCount;
+              metaEl.appendChild(newUnreadEl);
+            } else {
+              unreadCountEl.textContent = conversation.unreadCount;
+            }
+          } else if (unreadCountEl) {
+            unreadCountEl.remove();
+          }
+        }
+      });
+    }
+    // Back button handlers
+    backButton.addEventListener("click", () => {
+      window.location.href = "home.html";
+    });
+    backToConversations.addEventListener("click", () => {
+      chatView.classList.remove("active");
+      conversationsView.style.display = "flex";
+      
+      if (unsubscribeMessages) {
+        unsubscribeMessages();
+      }
+    });
+    // Search users functionality
+    searchUsersInput.addEventListener("input", debounce((e) => {
+      const searchTerm = e.target.value.trim().toLowerCase();
+      if (searchTerm.length < 1) {
+        searchResults.classList.remove("active");
+        return;
+      }
+      searchByUsername(searchTerm);
+    }, 300));
+async function searchByUsername(term) {
+  try {
+    console.log("Searching term:", term);
+
+    let snapshot = await db.collection("users")
+      .where("username_lower", "==", term)
+      .get();
+
+    if (snapshot.empty) {
+      snapshot = await db.collection("users")
+        .where("username_lower", ">=", term)
+        .where("username_lower", "<=", term + '\uf8ff')
+        .limit(10)
+        .get();
+    }
+
+    processSearchResults(snapshot);
+  } catch (err) {
+    console.error("Search error:", err);
+    searchResults.innerHTML = "<div class='search-result-item'>Error searching users</div>";
+    searchResults.classList.add("active");
+  }
+}
+   function processSearchResults(snapshot) {
+  searchResults.innerHTML = "";
+  let hasResults = false;
+  snapshot.forEach(doc => {
+    const user = { id: doc.id, ...doc.data() };
+    if (currentUser && user.id === currentUser.uid) return;
+    hasResults = true;
+
+    const displayName = user.username || user.username_lowering || "User";
+
+    const resultItem = document.createElement("div");
+    resultItem.classList.add("search-result-item");
+    resultItem.innerHTML = `
+      <div class="search-result-avatar">${displayName.charAt(0).toUpperCase()}</div>
+      <div class="search-result-name">${displayName}</div>
+    `;
+    resultItem.addEventListener("click", () => {
+      startNewConversation(user);
+      searchUsersInput.value = "";
+      searchResults.classList.remove("active");
+    });
+    searchResults.appendChild(resultItem);
+  });
+  if (hasResults) {
+    searchResults.classList.add("active");
+  } else {
+    searchResults.innerHTML = "<div class='search-result-item'>No users found</div>";
+    searchResults.classList.add("active");
+  }
+}
+    // Start a new conversation with a user
+  function startNewConversation(user) {
+  const existingConversation = conversations.find(conv =>
+    conv.participants && conv.participants.includes(user.id)
+  );
+  if (existingConversation) {
+    selectConversation(existingConversation, user);
+    return;
+  }
+
+  const conversationId = generateConversationId(currentUser.uid, user.id);
+
+  db.collection("conversations").doc(conversationId).get()
+    .then(doc => {
+      if (doc.exists) {
+        const conversation = { id: doc.id, ...doc.data() };
+        selectConversation(conversation, user);
+      } else {
+        const newConversationData = {
+          participants: [currentUser.uid, user.id],
+          lastUpdated: firebase.firestore.FieldValue.serverTimestamp(),
+          lastMessage: "",
+          unreadCount: 0,
+          participantNames: {}
+        };
+
+        newConversationData.participantNames[currentUser.uid] = profileIcon.textContent;
+        newConversationData.participantNames[user.id] = user.username || "User";
+
+        db.collection("conversations").doc(conversationId).set(newConversationData)
+          .then(() => {
+            // ❌ wag nang mag-add manually
+            // ✅ snapshot listener (listenForNewConversations) na ang bahala
+            selectConversation({ id: conversationId, ...newConversationData }, user);
+          });
+      }
+    });
+}
+    // Generate conversation ID
+    function generateConversationId(uid1, uid2) {
+      return uid1 < uid2 ? `${uid1}_${uid2}` : `${uid2}_${uid1}`;
+    }
+    // Load conversations
+    function loadConversations() {
+      if (!currentUser) return;
+      
+      if (unsubscribeConversations) {
+        unsubscribeConversations();
+      }
+      
+      unsubscribeConversations = db.collection("conversations")
+        .where("participants", "array-contains", currentUser.uid)
+        .orderBy("lastUpdated", "desc")
+        .onSnapshot(snapshot => {
+          conversationsList.innerHTML = "";
+          conversations = [];
+          userCache = {};
+          if (snapshot.empty) {
+            conversationsList.innerHTML = "<div class='placeholder' style='padding: 20px; text-align: center;'>No conversations yet</div>";
+            return;
+          }
+          snapshot.forEach(doc => {
+            const conversation = { id: doc.id, ...doc.data() };
+            conversations.push(conversation);
+            const otherParticipantId = conversation.participants.find(id => id !== currentUser.uid);
+            if (!otherParticipantId) return;
+            let displayName = conversation.participantNames ? 
+              conversation.participantNames[otherParticipantId] : null;
+            
+            if (!displayName) {
+              db.collection("users").doc(otherParticipantId).get()
+                .then(userDoc => {
+                  if (userDoc.exists) {
+                    const user = userDoc.data();
+                    userCache[otherParticipantId] = { id: userDoc.id, name: user.username };
+                    const conversationElement = createConversationElement(conversation, {id: otherParticipantId, name: user.username});
+                    conversationsList.appendChild(conversationElement);
+                  }
+                });
+            } else {
+              userCache[otherParticipantId] = { id: otherParticipantId, name: displayName };
+              const conversationElement = createConversationElement(conversation, {id: otherParticipantId, name: displayName});
+              conversationsList.appendChild(conversationElement);
+            }
+          });
+        });
+    }
+    // Create conversation element
+    function createConversationElement(conversation, user) {
+      const conversationElement = document.createElement("div");
+      conversationElement.classList.add("conversation-item");
+      if (selectedConversation && selectedConversation.id === conversation.id) {
+        conversationElement.classList.add("active");
+      }
+      const displayName = user.name || "User";
+      const avatarChar = (displayName.charAt(0) || "U").toUpperCase();
+      conversationElement.innerHTML = `
+        <div class="conversation-avatar">${avatarChar}</div>
+        <div class="conversation-info">
+          <div class="conversation-name">${displayName}</div>
+          <div class="conversation-preview">${conversation.lastMessage || "Start a conversation"}</div>
+        </div>
+        <div class="conversation-meta">
+          <div class="conversation-time">${formatTime(conversation.lastUpdated)}</div>
+          ${conversation.unreadCount > 0 ? `<div class="unread-count">${conversation.unreadCount}</div>` : ''}
+        </div>
+      `;
+      conversationElement.addEventListener("click", () => {
+        selectConversation(conversation, user);
+      });
+      return conversationElement;
+    }
+    // Select conversation
+    function selectConversation(conversation, user) {
+      selectedConversation = conversation;
+      selectedUser = user;
+      // Update UI
+      const displayName = user.name || "User";
+      chatName.textContent = displayName;
+      chatStatus.textContent = "Online";
+      // Switch to chat view
+      conversationsView.style.display = "none";
+      chatView.classList.add("active");
+      // Load messages
+      loadMessages(conversation.id);
+      // Mark as read
+      markAsRead(conversation.id);
+      // Update conversation list highlight
+      document.querySelectorAll(".conversation-item").forEach(item => {
+        item.classList.remove("active");
+      });
+      document.querySelectorAll(".conversation-item").forEach(item => {
+        const nameEl = item.querySelector(".conversation-name");
+        if (nameEl && nameEl.textContent === displayName) {
+          item.classList.add("active");
+        }
+      });
+    }
+// Load messages (replace your existing loadMessages function)
+function loadMessages(conversationId) {
+  if (unsubscribeMessages) {
+    unsubscribeMessages();
+  }
+  // clear while loading
+  messagesContainer.innerHTML = "";
+  unsubscribeMessages = db.collection("conversations")
+    .doc(conversationId)
+    .collection("messages")
+    .orderBy("timestamp", "asc")
+    .onSnapshot(snapshot => {
+      // reset container
+      messagesContainer.innerHTML = "";
+      if (snapshot.empty) {
+        messagesContainer.innerHTML = `
+          <div class="no-conversation">
+            <i class="fas fa-comments"></i>
+            <p>No messages yet</p>
+            <p>Start the conversation!</p>
+          </div>
+        `;
+        return;
+      }
+      // append messages
+      snapshot.forEach(doc => {
+        const message = { id: doc.id, ...doc.data() };
+        const messageElement = createMessageElement(message);
+        messagesContainer.appendChild(messageElement);
+      });
+      // small delay to ensure DOM layout updated, then scroll
+      setTimeout(() => scrollToBottom({ smooth: false }), 50);
+    });
+}
+    // Create message element with proper alignment
+    function createMessageElement(message) {
+      const messageElement = document.createElement("div");
+      messageElement.classList.add("message");
+      const isSent = message.senderId === currentUser.uid;
+      messageElement.classList.add(isSent ? "sent" : "received");
+      const timeText = message.timestamp ? formatTime(message.timestamp) : "Just now";
+      // Get sender name for received messages
+      let senderName = "";
+      if (!isSent && selectedUser) {
+        senderName = selectedUser.name || "User";
+      }
+      messageElement.innerHTML = `
+        ${!isSent ? `<div class="message-sender">${senderName}</div>` : ''}
+        <div class="message-bubble">${escapeHtml(message.text)}</div>
+        <div class="message-time">${timeText}</div>
+      `;
+      return messageElement;
+    }
+    // HTML escape
+    function escapeHtml(text) {
+      if (!text) return "";
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+    // Send message
+    sendMessageBtn.addEventListener("click", sendMessage);
+    messageInput.addEventListener("keypress", (e) => {
+      if (e.key === "Enter") {
+        sendMessage();
+      }
+    });
+    function sendMessage() {
+      if (!selectedConversation || !messageInput.value.trim()) return;
+      const messageText = messageInput.value.trim();
+      db.collection("conversations")
+        .doc(selectedConversation.id)
+        .collection("messages")
+        .add({
+          text: messageText,
+          senderId: currentUser.uid,
+          timestamp: firebase.firestore.FieldValue.serverTimestamp()
+        })
+        .then(() => {
+          db.collection("conversations")
+            .doc(selectedConversation.id)
+            .update({
+              lastMessage: messageText,
+              lastUpdated: firebase.firestore.FieldValue.serverTimestamp(),
+              unreadCount: firebase.firestore.FieldValue.increment(1)
+            });
+        })
+        .then(() => {
+          messageInput.value = "";
+scrollToBottom(); // scroll after sending
+        });
+    }
+    // Mark as read
+    function markAsRead(conversationId) {
+      if (!selectedConversation || selectedConversation.unreadCount <= 0) return;
+      
+      db.collection("conversations")
+        .doc(conversationId)
+        .update({
+          unreadCount: 0
+        })
+        .then(() => {
+          selectedConversation.unreadCount = 0;
+          const unreadBadge = document.querySelector(".conversation-item.active .unread-count");
+          if (unreadBadge) unreadBadge.remove();
+        });
+    }
+    // Close search results when clicking outside
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".search-conversations")) {
+        searchResults.classList.remove("active");
+      }
+    });
+    // Clean up
+    window.addEventListener("beforeunload", () => {
+      if (unsubscribeMessages) unsubscribeMessages();
+      if (unsubscribeConversations) unsubscribeConversations();
+    });
+  </script>
+</body>
+</html>
